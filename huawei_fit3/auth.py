@@ -46,12 +46,19 @@ async def resolve_ble_target(address: str) -> BLEDevice | str:
     pasar un BLEDevice directo evita que Bleak falle buscando advertisements.
     """
     try:
-        from winrt.windows.devices.bluetooth import BluetoothLEDevice
+        from winrt.windows.devices.bluetooth import BluetoothCacheMode, BluetoothLEDevice
 
         addr_int = int(address.replace(":", ""), 16)
         le = await BluetoothLEDevice.from_bluetooth_address_async(addr_int)
         if le is not None:
-            return BLEDevice(address=address, name=le.name, details=None)
+            try:
+                name = le.name
+                # Refrescar cache GATT de WinRT para evitar el error intermitente de FE02 faltante
+                await le.get_gatt_services_async(BluetoothCacheMode.UNCACHED)
+                await asyncio.sleep(0.2)
+            finally:
+                le.close()
+            return BLEDevice(address=address, name=name, details=None)
     except Exception:
         pass
     return address
