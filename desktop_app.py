@@ -69,6 +69,10 @@ class WatchFit3DesktopApp(ctk.CTk):
         self.manager.add_listener(self._on_manager_update)
 
         self._img_refs: list[ctk.CTkImage] = []
+        self._last_local_sig: Any = None
+        self._last_dev_sig: Any = None
+        self._last_samples_sig: Any = None
+        self._last_logs_sig: Any = None
         self._build_ui()
         self._refresh_from_state(self.manager.get_state())
         self.protocol("WM_DELETE_WINDOW", self._on_close)
@@ -236,6 +240,24 @@ class WatchFit3DesktopApp(ctk.CTk):
             "Error configurando sensores: ",
         )
 
+    def _confirm_and_install_hwt(self, hwt_path: Path) -> None:
+        try:
+            from huawei_fit3.watchfaces import inspect_hwt
+
+            meta = inspect_hwt(hwt_path)
+            screen = (meta.get("screen") or "").upper()
+            if screen and screen != "HWHD13":
+                ok = messagebox.askyesno(
+                    "Resolución distinta",
+                    f"Este archivo declara pantalla '{screen}' (Watch Fit 3 usa 'HWHD13' / 408×480).\n\n"
+                    "El reloj podría rechazarlo o mostrarlo recortado.\n¿Querés intentar instalarlo igual?",
+                )
+                if not ok:
+                    return
+        except Exception:
+            pass
+        self._run_bg(self.manager.install_hwt_file(hwt_path), "Error instalando .hwt: ")
+
     def _pick_and_upload_hwt(self) -> None:
         path = filedialog.askopenfilename(
             title="Seleccionar watchface .hwt",
@@ -243,7 +265,7 @@ class WatchFit3DesktopApp(ctk.CTk):
             filetypes=[("Huawei Watchface", "*.hwt"), ("Todos los archivos", "*.*")],
         )
         if path:
-            self._run_bg(self.manager.install_hwt_file(Path(path)), "Error instalando .hwt: ")
+            self._confirm_and_install_hwt(Path(path))
 
     def _refresh_from_state(self, state: dict[str, Any]) -> None:
         conn = state.get("connection", {})
@@ -271,27 +293,34 @@ class WatchFit3DesktopApp(ctk.CTk):
         bat = dev.get("battery") if dev else None
         self.metric_labels["battery"].configure(text=f"{bat if bat is not None else '--'} %")
 
-        # Muestras por minuto
+        # Muestras por minuto (solo redibujar si cambiaron)
         samples = state.get("samples", [])
-        self.samples_box.delete("1.0", "end")
-        if not samples:
-            self.samples_box.insert("end", "Sin muestras sincronizadas todavía.\n")
-        else:
-            lines = ["Hora      | Pasos | Kcal | Dist(m) | FC(lpm) | SpO2(%) | Reposo"]
-            lines.append("-" * 68)
-            for s in reversed(samples[-60:]):
-                tstr = datetime.fromtimestamp(s["ts"]).strftime("%H:%M:%S")
-                lines.append(
-                    f"{tstr}  | {str(s.get('steps') or '-'):>5} | {str(s.get('calories') or '-'):>4} | "
-                    f"{str(s.get('distance_m') or '-'):>7} | {str(s.get('heart_rate') or '-'):>7} | "
-                    f"{str(s.get('spo2') or '-'):>7} | {str(s.get('resting_hr') or '-')}"
-                )
-            self.samples_box.insert("end", "\n".join(lines))
+        samples_sig = (len(samples), samples[-1]["ts"] if samples else None)
+        if samples_sig != self._last_samples_sig:
+            self._last_samples_sig = samples_sig
+            self.samples_box.delete("1.0", "end")
+            if not samples:
+                self.samples_box.insert("end", "Sin muestras sincronizadas todavía.\n")
+            else:
+                lines = ["Hora      | Pasos | Kcal | Dist(m) | FC(lpm) | SpO2(%) | Reposo"]
+                lines.append("-" * 68)
+                for s in reversed(samples[-60:]):
+                    tstr = datetime.fromtimestamp(s["ts"]).strftime("%H:%M:%S")
+                    lines.append(
+                        f"{tstr}  | {str(s.get('steps') or '-'):>5} | {str(s.get('calories') or '-'):>4} | "
+                        f"{str(s.get('distance_m') or '-'):>7} | {str(s.get('heart_rate') or '-'):>7} | "
+                        f"{str(s.get('spo2') or '-'):>7} | {str(s.get('resting_hr') or '-')}"
+                    )
+                self.samples_box.insert("end", "\n".join(lines))
 
-        # Logs
-        self.logs_box.delete("1.0", "end")
-        self.logs_box.insert("end", "\n".join(state.get("logs", [])))
-        self.logs_box.see("end")
+        # Logs (solo si cambiaron)
+        logs = state.get("logs", [])
+        logs_sig = (len(logs), logs[-1] if logs else None)
+        if logs_sig != self._last_logs_sig:
+            self._last_logs_sig = logs_sig
+            self.logs_box.delete("1.0", "end")
+            self.logs_box.insert("end", "\n".join(logs))
+            self.logs_box.see("end")
 
         # Upload progress
         up = state.get("upload", {})
@@ -301,80 +330,87 @@ class WatchFit3DesktopApp(ctk.CTk):
         else:
             self.lbl_upload.configure(text=up.get("message") or "Listo para probar archivos .hwt", text_color="#94a3b8")
 
-        # Local HWTs
-        for child in self.local_wf_scroll.winfo_children():
-            child.destroy()
-        self._img_refs.clear()
-        for h in state.get("local_hwt", []):
-            card = ctk.CTkFrame(self.local_wf_scroll, width=210, corner_radius=10)
-            card.pack(side="left", padx=6, pady=4, fill="y")
-            if h.get("preview_b64"):
-                try:
-                    raw = base64.b64decode(h["preview_b64"].split(",", 1)[1])
-                    pil_img = Image.open(io.BytesIO(raw))
-                    c_img = ctk.CTkImage(light_image=pil_img, dark_image=pil_img, size=(96, 113))
-                    self._img_refs.append(c_img)
-                    ctk.CTkLabel(card, image=c_img, text="").pack(pady=(8, 4))
-                except Exception:
-                    pass
-            ctk.CTkLabel(card, text=h.get("title") or h["filename"], font=ctk.CTkFont(size=13, weight="bold")).pack(padx=10)
-            ctk.CTkLabel(card, text=f"{h.get('screen', '?')} · v{h.get('version', '?')}", text_color="#94a3b8", font=ctk.CTkFont(size=11)).pack(padx=10, pady=(0, 6))
-            h_path = self.manager.watchfaces_dir / h["filename"]
-            ctk.CTkButton(
-                card,
-                text="Instalar en reloj",
-                height=28,
-                fg_color="#10b981",
-                hover_color="#059669",
-                text_color="#052e1f",
-                command=lambda p=h_path: self._run_bg(self.manager.install_hwt_file(p), "Error instalando .hwt: "),
-            ).pack(padx=10, pady=(0, 8), fill="x")
+        # Local HWTs (solo reconstruir tarjetas e imágenes si cambió la carpeta)
+        local_hwts = state.get("local_hwt", [])
+        local_sig = tuple((h.get("filename"), h.get("size_bytes")) for h in local_hwts)
+        if local_sig != self._last_local_sig:
+            self._last_local_sig = local_sig
+            for child in self.local_wf_scroll.winfo_children():
+                child.destroy()
+            self._img_refs.clear()
+            for h in local_hwts:
+                card = ctk.CTkFrame(self.local_wf_scroll, width=210, corner_radius=10)
+                card.pack(side="left", padx=6, pady=4, fill="y")
+                if h.get("preview_b64"):
+                    try:
+                        raw = base64.b64decode(h["preview_b64"].split(",", 1)[1])
+                        pil_img = Image.open(io.BytesIO(raw))
+                        c_img = ctk.CTkImage(light_image=pil_img, dark_image=pil_img, size=(96, 113))
+                        self._img_refs.append(c_img)
+                        ctk.CTkLabel(card, image=c_img, text="").pack(pady=(8, 4))
+                    except Exception:
+                        pass
+                ctk.CTkLabel(card, text=h.get("title") or h["filename"], font=ctk.CTkFont(size=13, weight="bold")).pack(padx=10)
+                ctk.CTkLabel(card, text=f"{h.get('screen', '?')} · v{h.get('version', '?')}", text_color="#94a3b8", font=ctk.CTkFont(size=11)).pack(padx=10, pady=(0, 6))
+                h_path = self.manager.watchfaces_dir / h["filename"]
+                ctk.CTkButton(
+                    card,
+                    text="Instalar en reloj",
+                    height=28,
+                    fg_color="#10b981",
+                    hover_color="#059669",
+                    text_color="#052e1f",
+                    command=lambda p=h_path: self._confirm_and_install_hwt(p),
+                ).pack(padx=10, pady=(0, 8), fill="x")
 
-        # Device watchfaces
-        for child in self.dev_wf_scroll.winfo_children():
-            child.destroy()
+        # Device watchfaces (solo reconstruir si cambió la lista del reloj)
         wfs = state.get("watchfaces", [])
-        self.lbl_dev_wf_title.configure(text=f"Esferas instaladas en tu Watch Fit 3 ({len(wfs)})")
-        for w in wfs:
-            row = ctk.CTkFrame(self.dev_wf_scroll, corner_radius=10)
-            row.pack(fill="x", padx=6, pady=4)
-            title = w.get("display_name") or w["file_name"]
-            badges = []
-            if w.get("is_current"):
-                badges.append("ACTIVA")
-            if w.get("is_factory"):
-                badges.append("Fábrica")
-            if w.get("is_editable"):
-                badges.append("Editable")
-            if w.get("is_photo"):
-                badges.append("Foto")
-            meta_txt = f"{title}   (ID {w['file_name']} · v{w['version']})"
-            if badges:
-                meta_txt += f"   [{' · '.join(badges)}]"
-            ctk.CTkLabel(
-                row,
-                text=meta_txt,
-                font=ctk.CTkFont(size=13, weight=("bold" if w.get("is_current") else "normal")),
-                text_color=("#34d399" if w.get("is_current") else "#e2e8f0"),
-            ).pack(side="left", padx=12, pady=10)
+        dev_sig = tuple((w["file_name"], w["version"], w.get("is_current")) for w in wfs)
+        if dev_sig != self._last_dev_sig:
+            self._last_dev_sig = dev_sig
+            for child in self.dev_wf_scroll.winfo_children():
+                child.destroy()
+            self.lbl_dev_wf_title.configure(text=f"Esferas instaladas en tu Watch Fit 3 ({len(wfs)})")
+            for w in wfs:
+                row = ctk.CTkFrame(self.dev_wf_scroll, corner_radius=10)
+                row.pack(fill="x", padx=6, pady=4)
+                title = w.get("display_name") or w["file_name"]
+                badges = []
+                if w.get("is_current"):
+                    badges.append("ACTIVA")
+                if w.get("is_factory"):
+                    badges.append("Fábrica")
+                if w.get("is_editable"):
+                    badges.append("Editable")
+                if w.get("is_photo"):
+                    badges.append("Foto")
+                meta_txt = f"{title}   (ID {w['file_name']} · v{w['version']})"
+                if badges:
+                    meta_txt += f"   [{' · '.join(badges)}]"
+                ctk.CTkLabel(
+                    row,
+                    text=meta_txt,
+                    font=ctk.CTkFont(size=13, weight=("bold" if w.get("is_current") else "normal")),
+                    text_color=("#34d399" if w.get("is_current") else "#e2e8f0"),
+                ).pack(side="left", padx=12, pady=10)
 
-            if not w.get("is_factory") and not w.get("is_current"):
+                if not w.get("is_factory") and not w.get("is_current"):
+                    ctk.CTkButton(
+                        row,
+                        text="Borrar",
+                        width=70,
+                        fg_color="#7f1d1d",
+                        hover_color="#991b1b",
+                        command=lambda fn=w["file_name"], ver=w["version"]: self._run_bg(self.manager.delete_watchface(fn, ver), "Error borrando: "),
+                    ).pack(side="right", padx=(4, 10), pady=8)
+
                 ctk.CTkButton(
                     row,
-                    text="Borrar",
-                    width=70,
-                    fg_color="#7f1d1d",
-                    hover_color="#991b1b",
-                    command=lambda fn=w["file_name"], ver=w["version"]: self._run_bg(self.manager.delete_watchface(fn, ver), "Error borrando: "),
-                ).pack(side="right", padx=(4, 10), pady=8)
-
-            ctk.CTkButton(
-                row,
-                text=("Activa" if w.get("is_current") else "Activar"),
-                width=85,
-                state=("disabled" if w.get("is_current") else "normal"),
-                command=lambda fn=w["file_name"], ver=w["version"]: self._run_bg(self.manager.activate_watchface(fn, ver), "Error activando: "),
-            ).pack(side="right", padx=4, pady=8)
+                    text=("Activa" if w.get("is_current") else "Activar"),
+                    width=85,
+                    state=("disabled" if w.get("is_current") else "normal"),
+                    command=lambda fn=w["file_name"], ver=w["version"]: self._run_bg(self.manager.activate_watchface(fn, ver), "Error activando: "),
+                ).pack(side="right", padx=4, pady=8)
 
     def _on_close(self) -> None:
         try:

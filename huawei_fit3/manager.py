@@ -242,11 +242,18 @@ class WatchManager:
             await self._broadcast()
 
             loop = asyncio.get_running_loop()
+            last_emit = [0.0, -1]
 
             def _progress(pct: int, msg: str) -> None:
+                import time as _time
+
                 self.upload_state = {"active": True, "progress": pct, "message": msg, "error": None}
-                self._log(msg)
-                loop.create_task(self._broadcast())
+                now = _time.monotonic()
+                if pct in (0, 100) or pct != last_emit[1] or (now - last_emit[0]) >= 0.3:
+                    last_emit[0] = now
+                    last_emit[1] = pct
+                    self._log(msg)
+                    loop.create_task(self._broadcast())
 
             try:
                 res = await upload_hwt(session, hwt_path, progress_cb=_progress)
