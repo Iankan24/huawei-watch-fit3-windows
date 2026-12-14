@@ -1,0 +1,367 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Huawei Watch Fit 3 — Windows Companion</title>
+  <style>
+    :root {
+      --bg: #0b0f17;
+      --panel: #131a26;
+      --panel-2: #192233;
+      --border: #263248;
+      --text: #e6edf7;
+      --muted: #8fa1bd;
+      --accent: #38bdf8;
+      --mint: #34d399;
+      --warn: #fbbf24;
+      --danger: #f87171;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+      background: radial-gradient(circle at top right, #162238 0%, var(--bg) 55%);
+      color: var(--text);
+      min-height: 100vh;
+    }
+    .container { max-width: 1240px; margin: 0 auto; padding: 24px; }
+    header {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 16px; padding: 18px 22px; background: var(--panel); border: 1px solid var(--border);
+      border-radius: 16px; margin-bottom: 22px;
+    }
+    .brand h1 { margin: 0; font-size: 20px; font-weight: 700; letter-spacing: .2px; }
+    .brand .sub { font-size: 13px; color: var(--muted); margin-top: 4px; }
+    .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+    .badge {
+      display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px;
+      border-radius: 999px; font-size: 13px; font-weight: 600;
+      background: #1d2636; border: 1px solid var(--border);
+    }
+    .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); }
+    .dot.connected { background: var(--mint); box-shadow: 0 0 10px var(--mint); }
+    .dot.connecting { background: var(--warn); }
+    button {
+      background: var(--panel-2); color: var(--text); border: 1px solid var(--border);
+      padding: 9px 15px; border-radius: 10px; font-size: 13px; font-weight: 600;
+      cursor: pointer; transition: .15s ease;
+    }
+    button:hover { border-color: var(--accent); transform: translateY(-1px); }
+    button.primary { background: linear-gradient(135deg, #0ea5e9, #2563eb); border-color: transparent; }
+    button.mint { background: linear-gradient(135deg, #10b981, #059669); border-color: transparent; color: #052e1f; }
+    button.danger { background: rgba(248, 113, 113, 0.14); border-color: rgba(248, 113, 113, 0.4); color: var(--danger); }
+    button:disabled { opacity: 0.45; cursor: not-allowed; transform: none; }
+
+    .grid-metrics {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
+      gap: 14px; margin-bottom: 22px;
+    }
+    .card {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 16px;
+      padding: 18px;
+    }
+    .metric-label { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .6px; }
+    .metric-val { font-size: 30px; font-weight: 700; margin-top: 8px; }
+    .metric-unit { font-size: 13px; color: var(--muted); font-weight: 500; margin-left: 4px; }
+
+    .two-col { display: grid; grid-template-columns: 1.5fr 1fr; gap: 18px; margin-bottom: 22px; }
+    @media (max-width: 960px) { .two-col { grid-template-columns: 1fr; } }
+
+    .section-title { font-size: 15px; font-weight: 700; margin: 0 0 14px 0; display: flex; justify-content: space-between; align-items: center; }
+    canvas { width: 100%; height: 190px; display: block; }
+
+    .toggles { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 14px; }
+    label.toggle {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 10px 12px; background: var(--panel-2); border: 1px solid var(--border);
+      border-radius: 10px; font-size: 13px; cursor: pointer;
+    }
+    input[type=checkbox] { accent-color: var(--mint); width: 16px; height: 16px; }
+
+    .wf-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 14px; }
+    .wf-card {
+      background: var(--panel-2); border: 1px solid var(--border); border-radius: 14px;
+      padding: 14px; display: flex; flex-direction: column; justify-content: space-between; gap: 10px;
+    }
+    .wf-card.active { border-color: var(--mint); box-shadow: 0 0 0 1px rgba(52, 211, 153, 0.25); }
+    .wf-preview {
+      width: 100%; aspect-ratio: 408 / 480; max-height: 200px; object-fit: contain;
+      background: #070a10; border-radius: 10px; border: 1px solid #1e293b;
+    }
+    .tags { display: flex; flex-wrap: wrap; gap: 5px; }
+    .tag {
+      font-size: 11px; padding: 2px 8px; border-radius: 999px;
+      background: rgba(56, 189, 248, 0.14); color: var(--accent);
+    }
+    .tag.mint { background: rgba(52, 211, 153, 0.16); color: var(--mint); }
+    .progress-bar {
+      width: 100%; height: 8px; background: #0f1622; border-radius: 999px; overflow: hidden; margin-top: 8px;
+    }
+    .progress-fill { height: 100%; background: linear-gradient(90deg, var(--accent), var(--mint)); width: 0%; transition: width .2s; }
+
+    .logs {
+      background: #080c12; border: 1px solid var(--border); border-radius: 12px;
+      padding: 12px; font-family: Consolas, monospace; font-size: 12px; color: #a7b8d0;
+      max-height: 180px; overflow-y: auto; line-height: 1.5;
+    }
+    .upload-drop {
+      border: 1px dashed var(--border); border-radius: 12px; padding: 16px;
+      text-align: center; background: rgba(25, 34, 51, 0.5); margin-bottom: 14px;
+    }
+  </style>
+</head>
+<body>
+<div class="container">
+  <header>
+    <div class="brand">
+      <h1>Huawei Watch Fit 3 — Windows Companion</h1>
+      <div class="sub" id="device-meta">Sin sincronizar todavía</div>
+    </div>
+    <div class="controls">
+      <div class="badge"><span class="dot" id="conn-dot"></span><span id="conn-label">Desconectado</span></div>
+      <button onclick="apiPost('/api/connect')" id="btn-connect">Conectar</button>
+      <button onclick="apiPost('/api/disconnect')" id="btn-disconnect">Desconectar</button>
+      <button class="primary" onclick="apiPost('/api/sync')" id="btn-sync">Sincronizar ahora</button>
+    </div>
+  </header>
+
+  <section class="grid-metrics">
+    <div class="card"><div class="metric-label">Pasos hoy</div><div class="metric-val" id="m-steps">0</div></div>
+    <div class="card"><div class="metric-label">Calorías</div><div class="metric-val" id="m-cals">0<span class="metric-unit">kcal</span></div></div>
+    <div class="card"><div class="metric-label">Distancia</div><div class="metric-val" id="m-dist">0<span class="metric-unit">m</span></div></div>
+    <div class="card"><div class="metric-label">Frecuencia Cardíaca</div><div class="metric-val" id="m-hr">--<span class="metric-unit">lpm</span></div></div>
+    <div class="card"><div class="metric-label">SpO2</div><div class="metric-val" id="m-spo2">--<span class="metric-unit">%</span></div></div>
+    <div class="card"><div class="metric-label">Batería</div><div class="metric-val" id="m-bat">--<span class="metric-unit">%</span></div></div>
+  </section>
+
+  <section class="two-col">
+    <div class="card">
+      <div class="section-title">
+        <span>Historial biométrico reciente (FC &amp; Pasos / min)</span>
+        <span class="sub" id="samples-count">0 muestras</span>
+      </div>
+      <canvas id="bio-chart" width="760" height="200"></canvas>
+    </div>
+
+    <div class="card">
+      <div class="section-title"><span>Sensores del reloj</span></div>
+      <div class="toggles">
+        <label class="toggle"><span>FC Continua</span><input type="checkbox" id="s-chr" checked /></label>
+        <label class="toggle"><span>FC Tiempo Real</span><input type="checkbox" id="s-rhr" checked /></label>
+        <label class="toggle"><span>SpO2 Automático</span><input type="checkbox" id="s-spo2" checked /></label>
+        <label class="toggle"><span>TruSleep</span><input type="checkbox" id="s-sleep" checked /></label>
+      </div>
+      <button class="mint" style="width:100%; margin-bottom:14px;" onclick="applySensors()">Aplicar configuración en el reloj</button>
+      <div class="section-title"><span>Registro BLE</span></div>
+      <div class="logs" id="logs-box"></div>
+    </div>
+  </section>
+
+  <section class="card" style="margin-bottom:22px;">
+    <div class="section-title">
+      <span>Watchfaces locales (.hwt) — Resolución objetivo 408 × 480 (HWHD13)</span>
+      <span class="sub" id="wf-params-label"></span>
+    </div>
+    <div class="upload-drop">
+      <input type="file" id="hwt-file-input" accept=".hwt" />
+      <button class="primary" onclick="uploadCustomHwt()">Subir e instalar .hwt seleccionado</button>
+      <div id="upload-status" class="sub" style="margin-top:8px;"></div>
+      <div class="progress-bar"><div class="progress-fill" id="upload-progress"></div></div>
+    </div>
+    <div class="wf-grid" id="local-hwt-grid"></div>
+  </section>
+
+  <section class="card">
+    <div class="section-title">
+      <span>Esferas instaladas en tu Watch Fit 3</span>
+      <span class="sub" id="wf-count">0 esferas</span>
+    </div>
+    <div class="wf-grid" id="device-wf-grid"></div>
+  </section>
+</div>
+
+<script>
+  let currentState = null;
+
+  async function apiPost(url, body = null) {
+    try {
+      const opts = { method: 'POST', headers: {} };
+      if (body !== null) {
+        opts.headers['Content-Type'] = 'application/json';
+        opts.body = JSON.stringify(body);
+      }
+      const res = await fetch(url, opts);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || 'Error en la petición');
+      if (data.connection || data.today) render(data);
+      else await refreshState();
+      return data;
+    } catch (err) {
+      alert(err.message);
+    }
+  }
+
+  async function refreshState() {
+    const res = await fetch('/api/state');
+    render(await res.json());
+  }
+
+  async function applySensors() {
+    await apiPost('/api/sensors', {
+      continuous_hr: document.getElementById('s-chr').checked,
+      realtime_hr: document.getElementById('s-rhr').checked,
+      auto_spo2: document.getElementById('s-spo2').checked,
+      trusleep: document.getElementById('s-sleep').checked,
+    });
+  }
+
+  async function uploadCustomHwt() {
+    const inp = document.getElementById('hwt-file-input');
+    if (!inp.files.length) return alert('Elegí un archivo .hwt primero');
+    const fd = new FormData();
+    fd.append('file', inp.files[0]);
+    const res = await fetch('/api/watchfaces/upload-file', { method: 'POST', body: fd });
+    const data = await res.json();
+    if (!res.ok) alert(data.detail || 'Error al instalar .hwt');
+    await refreshState();
+  }
+
+  function drawChart(samples) {
+    const canvas = document.getElementById('bio-chart');
+    const ctx = canvas.getContext('2d');
+    const w = canvas.width, h = canvas.height;
+    ctx.clearRect(0, 0, w, h);
+
+    ctx.strokeStyle = '#1e293b';
+    ctx.lineWidth = 1;
+    for (let i = 1; i <= 4; i++) {
+      const y = (h / 5) * i;
+      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
+    }
+    if (!samples || !samples.length) {
+      ctx.fillStyle = '#64748b';
+      ctx.font = '14px Segoe UI';
+      ctx.fillText('Sin muestras por minuto todavía. Sincronizá después de usar el reloj unos minutos.', 20, h / 2);
+      return;
+    }
+
+    const hrs = samples.map(s => s.heart_rate || 0);
+    const steps = samples.map(s => s.steps || 0);
+    const maxSteps = Math.max(10, ...steps);
+
+    // Barras de pasos
+    const barW = Math.max(2, w / samples.length - 1);
+    ctx.fillStyle = 'rgba(56, 189, 248, 0.35)';
+    samples.forEach((s, idx) => {
+      const x = (idx / samples.length) * w;
+      const bh = ((s.steps || 0) / maxSteps) * (h - 24);
+      ctx.fillRect(x, h - bh, barW, bh);
+    });
+
+    // Línea de frecuencia cardíaca
+    ctx.strokeStyle = '#34d399';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    let started = false;
+    samples.forEach((s, idx) => {
+      if (!s.heart_rate) return;
+      const x = (idx / Math.max(1, samples.length - 1)) * w;
+      const y = h - 16 - ((Math.min(180, Math.max(40, s.heart_rate)) - 40) / 140) * (h - 32);
+      if (!started) { ctx.moveTo(x, y); started = true; }
+      else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+  }
+
+  function render(state) {
+    currentState = state;
+    const conn = state.connection || {};
+    const dot = document.getElementById('conn-dot');
+    dot.className = 'dot ' + (conn.status || '');
+    document.getElementById('conn-label').textContent =
+      conn.status === 'connected' ? 'Conectado' : (conn.status === 'connecting' ? 'Conectando...' : 'Desconectado');
+
+    const dev = state.device;
+    document.getElementById('device-meta').textContent = dev
+      ? `${dev.model} · FW ${dev.firmware} · MAC ${dev.mac}` + (conn.last_sync_at ? ` · Último sync: ${conn.last_sync_at}` : '')
+      : `MAC objetivo: ${conn.address || 'Sin configurar'}`;
+
+    const today = state.today || {};
+    const latest = state.latest_metrics || {};
+    document.getElementById('m-steps').textContent = today.steps ?? 0;
+    document.getElementById('m-cals').innerHTML = `${today.calories ?? 0}<span class="metric-unit">kcal</span>`;
+    document.getElementById('m-dist').innerHTML = `${today.distance_m ?? 0}<span class="metric-unit">m</span>`;
+    const hrVal = latest.heart_rate ?? today.heart_rate_last;
+    document.getElementById('m-hr').innerHTML = `${hrVal ?? '--'}<span class="metric-unit">lpm</span>`;
+    document.getElementById('m-spo2').innerHTML = `${latest.spo2 ?? '--'}<span class="metric-unit">%</span>`;
+    document.getElementById('m-bat').innerHTML = `${dev && dev.battery != null ? dev.battery : '--'}<span class="metric-unit">%</span>`;
+
+    document.getElementById('samples-count').textContent = `${(state.samples || []).length} muestras`;
+    drawChart(state.samples || []);
+
+    const logsBox = document.getElementById('logs-box');
+    logsBox.innerHTML = (state.logs || []).map(l => `<div>${l}</div>`).join('');
+    logsBox.scrollTop = logsBox.scrollHeight;
+
+    const up = state.upload || {};
+    document.getElementById('upload-progress').style.width = `${up.progress || 0}%`;
+    document.getElementById('upload-status').textContent = up.error
+      ? `Error: ${up.error}`
+      : (up.message || 'Listo para subir archivos .hwt');
+
+    if (state.watchface_params) {
+      const wp = state.watchface_params;
+      document.getElementById('wf-params-label').textContent =
+        `Pantalla reloj: ${wp.width}×${wp.height} · Versiones: ${wp.other_versions || wp.max_version}`;
+    }
+
+    const localGrid = document.getElementById('local-hwt-grid');
+    localGrid.innerHTML = (state.local_hwt || []).map(h => `
+      <div class="wf-card">
+        ${h.preview_b64 ? `<img class="wf-preview" src="${h.preview_b64}" alt="${h.title}" />` : ''}
+        <div>
+          <div style="font-weight:700;">${h.title || h.filename}</div>
+          <div class="sub">${h.filename} · ${(h.size_bytes / 1024).toFixed(1)} KB</div>
+          <div class="tags" style="margin-top:6px;">
+            ${h.screen ? `<span class="tag">${h.screen}</span>` : ''}
+            ${h.version ? `<span class="tag">v${h.version}</span>` : ''}
+          </div>
+        </div>
+        <button class="mint" onclick="apiPost('/api/watchfaces/upload-local', {filename: '${h.filename}'})">Instalar en el reloj</button>
+      </div>
+    `).join('');
+
+    const wfs = state.watchfaces || [];
+    document.getElementById('wf-count').textContent = `${wfs.length} esferas`;
+    const devGrid = document.getElementById('device-wf-grid');
+    devGrid.innerHTML = wfs.map(w => `
+      <div class="wf-card ${w.is_current ? 'active' : ''}">
+        <div>
+          <div style="font-weight:700;">${w.display_name || w.file_name}</div>
+          <div class="sub">ID ${w.file_name} · v${w.version}</div>
+          <div class="tags" style="margin-top:6px;">
+            ${w.is_current ? `<span class="tag mint">Activa</span>` : ''}
+            ${w.is_factory ? `<span class="tag">Fábrica</span>` : ''}
+            ${w.is_editable ? `<span class="tag">Editable</span>` : ''}
+            ${w.is_photo ? `<span class="tag">Foto</span>` : ''}
+          </div>
+        </div>
+        <div style="display:flex; gap:8px;">
+          <button style="flex:1;" ${w.is_current ? 'disabled' : ''} onclick="apiPost('/api/watchfaces/activate', {file_name: '${w.file_name}', version: '${w.version}'})">Activar</button>
+          ${!w.is_factory && !w.is_current ? `<button class="danger" onclick="apiPost('/api/watchfaces/delete', {file_name: '${w.file_name}', version: '${w.version}'})">Borrar</button>` : ''}
+        </div>
+      </div>
+    `).join('');
+  }
+
+  function connectWS() {
+    const ws = new WebSocket(`ws://${location.host}/ws`);
+    ws.onmessage = (ev) => render(JSON.parse(ev.data));
+    ws.onclose = () => setTimeout(connectWS, 2000);
+  }
+  refreshState();
+  connectWS();
+</script>
+</body>
+</html>

@@ -1,0 +1,94 @@
+# Bitácora técnica paso a paso — Huawei Watch Fit 3 en Windows
+
+Registro cronológico de todo lo investigado, los bloqueos reales que fueron apareciendo al trabajar contra un **Huawei Watch Fit 3** (`Solo-B09S`, `HarmonyOS 5.0.0.37`) desde Windows 11, y cómo se resolvió cada uno.
+
+---
+
+## Paso 1 — Verificación del entorno en Windows y primer escaneo BLE
+
+1. Se verificó el hardware Bluetooth de la PC con `Get-PnpDevice -Class Bluetooth`:
+   - Adaptador USB `Generic Bluetooth Radio` (`USB\VID_0A12&PID_0001`) y `Enumerador de Bluetooth LE de Microsoft` (`BTH\MS_BTHLE`) en estado `OK`.
+   - Python `3.12.10` con `bleak 3.1.0` y `cryptography 48.0.0` disponibles.
+2. Se creó `ble_scan.py` para descubrir dispositivos BLE e inspeccionar servicios GATT.
+3. **Primer bloqueo:** mientras el reloj seguía enlazado a Huawei Health en el teléfono, no aparecía en ningún escaneo BLE (ni pasivo ni activo), e incluso intentando conectar por BLE directo a la MAC mostrada en *Ajustes > Acerca de* (`01:...:A4`), Windows devolvía `BleakDeviceNotFoundError` / `None`.
+4. **Resolución:** En HarmonyOS, el reloj apaga el advertising BLE abierto cuando ya tiene un host vinculado. Tras desvincular el reloj y dejarlo en la pantalla de bienvenida/QR, `ble_scan.py` lo detectó de inmediato (`RSSI -51 dBm`), revelando además que **la MAC BLE real sumaba `+3` al primer octeto** respecto a la MAC informada en *Acerca de* (`01:...` $\rightarrow$ `04:...`).
+
+---
+
+## Paso 2 — Volcado GATT del Watch Fit 3
+
+Al conectar con `ble_scan.py --address <MAC_BLE>`, el reloj negoció **MTU `517`** y expuso los siguientes servicios clave:
+- `0000180f` (*Battery Service*): `00002a19` (`read`, `notify`) accesible directo.
+- `0000180d` (*Heart Rate*): `00002a37` (`notify`) y `00002a38` (`read`).
+- `0000fe86` (*HUAWEI Technologies Co., Ltd.*):
+  - Canal principal LPv2: `0000fe01` (`write-without-response`) y `0000fe02` (`notify`).
+  - Canal secundario: `0000fe05` (`write-without-response`) y `0000fe06` (`notify`).
+
+---
+
+## Paso 3 — Primer intento LPv2 clásico y descubrimiento de HiChain3
+
+1. Usando el formato LPv2 (`0x5A` + longitud 2B + slice + payload + CRC16-HQX) basado en `zyv/huawei-lpv2`, se envió `LinkParams (0x01, 0x01)`.
+2. El reloj respondió al instante con CRC válido:
+   - `TLV 1 = 0x02` (`ProtocolVersion = V2`)
+   - `TLV 2 = 1022` (`sliceSize`)
+   - `TLV 3 = 514` (`mtu`)
+   - `TLV 5 = 0x0001 + 16B nonce` (`authVersion = 1`)
+   - **`TLV 7 = 0x04`** (`deviceSupportType = 4`)
+3. **Segundo bloqueo:** al enviar el comando clásico `Auth (0x01, 0x13)`, el reloj no devolvió respuesta (timeout).
+4. **Causa y resolución:** contrastando contra el código abierto de **Gadgetbridge** (`HuaweiSupportProvider.java` y `DeviceConfig.java`), `deviceSupportType == 4` indica que el reloj exige **HiChain3**, no el flujo `Auth (0x01, 0x13)` tradicional.
+
+---
+
+## Paso 4 — Implementación de HiChain3 y sesión cifrada AES-256-GCM
+
+Se implementó la máquina de estados completa de HiChain3 en `huawei_fit3/auth.py` (`lpv2_probe.py` primero, luego `pair_and_info.py`):
+1. `LinkParams (0x01, 0x01)` $\rightarrow$ negocia `sliceSize`, `mtu`, `authVersion=1`, `deviceSupportType=4`.
+2. `DeviceStatus (0x01, 0x16)` $\rightarrow$ devolvió `status = 1`.
+3. `SecurityNegotiation (0x01, 0x33)` con `authMode = 4` $\rightarrow$ el reloj respondió `TLV 1 = 0x04`, `TLV 2 = 0x01` (`authType = 5`, que activa `isHiChain3`), confirmando el uso de HiChain3.
+4. `PinCode (0x01, 0x2C)` $\rightarrow$ devolvió el PIN cifrado en `TLV 1` + IV en `TLV 2`, descifrado con `AES-CBC-PKCS7` usando `DIGEST_SECRET_v1`.
+5. `HiChain (0x01, 0x28)` en dos fases:
+   - `operationCode = 1` (4 pasos JSON sobre ISO-PSK): valida tokens HMAC-SHA256, deriva clave de sesión `HKDF-SHA256 ("hichain_iso_session_key")` y descifra el `auth_token` persistente con `AES-GCM-NoPad` (guardado en `device_creds.json`).
+   - `operationCode = 2` (bind): usa `auth_token` en los pasos 1, 2 y `messageId = 0x13` para derivar la clave final de sesión de 32 bytes vía `HKDF-SHA256 ("hichain_return_key")`.
+6. **Bug real encontrado durante las pruebas:** el reloj devolvía un byte nulo `\x00` al final de la cadena JSON en `TLV 0x01`, provocando `json.decoder.JSONDecodeError: Extra data`. Se corrigió con `.rstrip("\x00").strip()` antes de `json.loads()`.
+7. **Cifrado de transacciones:** para `deviceSupportType == 4`, Gadgetbridge cifra las tramas (`TLV 0x7C=1`, `0x7D=16B IV`, `0x7E=ciphertext`) usando **AES-256-GCM-NoPad** (no AES-CBC). Con esto se lograron descifrar de inmediato `ProductInfo (0x01, 0x07)`, `BatteryLevel (0x01, 0x08)` y `TodayTotals (0x07, 0x03)`.
+
+---
+
+## Paso 5 — Cómo sacar al reloj de la pantalla QR ("Emparejar")
+
+1. **Tercer bloqueo:** aunque `HiChain` y las primeras lecturas cifradas funcionaban, la pantalla del reloj seguía mostrando el cartel del código QR esperando completar el alta con la app compañera.
+2. Analizando `initializeDeviceConfigure()` e `initializeDynamicServices()` en Gadgetbridge (`HuaweiSupportProvider.java`) y capturando los paquetes `[Unsolicited]` enviados por el reloj, se identificó qué faltaba:
+   - Enviar `SupportedServices (0x01, 0x02)`, `ExpandCapability (0x01, 0x37)`, `SettingRelated (0x01, 0x31)`.
+   - Configurar hora y zona: `SetTime (0x01, 0x05)` y `SetTimeZoneId (0x01, 0x32)`.
+   - Enviar cuenta extendida (`0x1A, 0x05`), país (`0x1A, 0x0A`), idioma (`0x0C, 0x01`), acuerdos (`AcceptAgreement 0x01, 0x30`), `ReverseCapabilities (0x01, 0x3F)`, `SetUpDeviceStatus (0x01, 0x3E)`, `ConnectStatus (0x01, 0x35)`, perfil de usuario (`0x07, 0x02`) y formato de fecha (`0x01, 0x04`).
+   - **Responder al pedido `[Unsolicited] (0x01, 0x10)` (`PhoneInfo`)** que enviaba el propio reloj.
+3. Al ejecutar esa secuencia completa (`pair_and_info.py --setup`), el reloj procesó el enlace, pidió borrar los datos anteriores y se reinició. Tras un último emparejamiento fresco (`--fresh --setup`) sobre ese estado limpio ya respondiendo `PhoneInfo`, **el reloj salió del QR e inició directamente en su carátula normal** con la hora sincronizada.
+
+---
+
+## Paso 6 — Reconexión silenciosa en Windows sin anuncios BLE
+
+1. **Cuarto bloqueo:** al emparejar el reloj en Windows (`Configuración > Bluetooth y dispositivos`) y desconectar, `BleakClient("MAC")` fallaba con `BleakDeviceNotFoundError` porque en Windows Bleak ejecuta primero `BleakScanner.find_device_by_address()` esperando un advertisement, y el reloj emparejado ya no anuncia BLE abierto.
+2. **Resolución:** inspeccionando `bleak/backends/winrt/client.py`, si se le pasa un objeto `BLEDevice` en vez de un `str`, Bleak saltea el escaneo y llama directo a `BluetoothLEDevice.from_bluetooth_address_async`. Se implementó `resolve_ble_target()` en `huawei_fit3/auth.py` usando WinRT directamente. Desde ese momento la reconexión silenciosa con `HiChain op=2` y `device_creds.json` funciona sin volver a pedir `PinCode`.
+3. Además, en `auth.py` se añadió un reintento de `0.5s` en `LinkParams` para absorber la latencia del stack BLE de Windows al reconectar rápido.
+
+---
+
+## Paso 7 — Biométricos, búsqueda de `.hwt` y prueba real de subida
+
+1. **Biométricos (`huawei_fit3/biometrics.py`):**
+   - Se implementaron toggles para `TruSleep (0x07/0x16)`, `FC continua (0x07/0x17)`, `FC tiempo real (0x07/0x1C)` y `SpO2 automático (0x07/0x24)` — todos aceptados por el reloj con `100000` (`RESULT_SUCCESS`).
+   - Se implementó el parseo de `TodayTotals (0x07/0x03)` y muestras por minuto (`0x07/0x0A` + `0x07/0x0B`) con SQLite (`watch_fit3.db`).
+2. **Watchfaces (`.hwt`) (`huawei_fit3/watchfaces.py`):**
+   - `WatchfaceParams (0x27/0x01)` reveló resolución **`408 × 480`** y versiones **`2.1,2.2,2.3`**.
+   - `DeviceWatchInfo (0x27/0x02)` + `WatchfaceNameInfo (0x27/0x06)` listaron las **13 esferas instaladas** con sus nombres reales y flags.
+   - Se consiguieron archivos `.hwt` específicos de Watch Fit 3 (`408 × 480` / `HWHD13`) desde `lclpsoz/huawei-hwt-from-scratch` (`Stack_Mint_Fit.hwt` y `Stack_Mint_AOD_Fit.hwt`).
+   - Se implementó la máquina de estados completa de subida (`0x28/0x02..0x08` + `0x27/0x05`). En la prueba real, la transferencia de `105.214` bytes completó en ~4s y recibió `WatchfaceConfirm (report_type=2)`, pero al re-consultar `list_watchfaces()` el reloj siguió mostrando las 13 esferas originales (`HarmonyOS 5.0.0.37` no persistió el `.hwt` no firmado / `v2.7.1`).
+
+---
+
+## Paso 8 — Dashboard Web y App de Escritorio Nativa
+
+1. Se construyó el backend en FastAPI + WebSocket (`huawei_fit3/app.py`, `manager.py`, `static/index.html`, `run_app.py`) verificado con `TestClient` (`GET /` 200, `GET /api/state` 200).
+2. Finalmente se creó la **aplicación de escritorio nativa para Windows** en `desktop_app.py` usando **CustomTkinter + Pillow** (reutilizando `WatchManager` en un hilo `asyncio` dedicado) junto al lanzador `Launch_Watch_Fit_3.bat`, comprobando su arranque real en Windows (`Huawei Watch Fit 3 — Windows Companion`).

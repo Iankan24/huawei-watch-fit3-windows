@@ -1,0 +1,15 @@
+# Credenciales y datos personales del dispositivo
+device_creds.json
+watch_fit3.db
+gatt_dump.json
+
+# Repositorios de referencia clonados localmente
+ref/
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+venv/
+.pytest_cache/
