@@ -211,7 +211,7 @@ class WatchFit3DesktopApp(ctk.CTk):
         self.progress_bar.grid(row=2, column=0, sticky="ew", padx=12, pady=(4, 10))
         self.progress_bar.set(0)
 
-        self.local_wf_scroll = ctk.CTkScrollableFrame(top, orientation="horizontal", height=230, fg_color="transparent")
+        self.local_wf_scroll = ctk.CTkScrollableFrame(top, orientation="horizontal", height=270, fg_color="transparent")
         self.local_wf_scroll.grid(row=3, column=0, sticky="ew", padx=8, pady=(0, 8))
 
         # Device watchfaces list

@@ -2,7 +2,7 @@
 
 Aplicación de escritorio nativa para Windows (y dashboard web opcional) para comunicarse directamente por **Bluetooth Low Energy (BLE)** con un **Huawei Watch Fit 3** (probado en `Solo-B09S` / `HarmonyOS 5.0.0.37`) sin SDK oficial ni Huawei Health.
 
-> **Estado actual:** Emparejamiento HiChain3, reconexión silenciosa en Windows, lectura cifrada (AES-256-GCM) de métricas biométricas, activación de sensores, almacenamiento local en SQLite y gestión de watchfaces instalados están funcionando. La subida de `.hwt` no oficiales completa la transferencia BLE `0x28`, pero HarmonyOS `5.0.0.37` los descarta tras recibirlos (ver sección [Estado de Watchfaces `.hwt`](#estado-de-watchfaces-hwt)).
+> **Estado actual:** Emparejamiento HiChain3, reconexión silenciosa en Windows, lectura cifrada (AES-256-GCM) de métricas biométricas, activación de sensores, almacenamiento local en SQLite, cambio de esferas e **instalación directa de watchfaces `.hwt` personalizados en HarmonyOS `5.0.0.37`** están funcionando de extremo a extremo.
 
 ---
 
@@ -40,9 +40,9 @@ Aplicación de escritorio nativa para Windows (y dashboard web opcional) para co
 ## Estado de Watchfaces `.hwt`
 
 En pruebas reales contra **HarmonyOS `5.0.0.37(C00M07)`**:
-1. El envío de `Stack_Mint_Fit.hwt` (`105.214` bytes) mediante `0x28` + `WatchfaceConfirm (0x27/0x05, report_type=2)` se completa sin errores de transporte en ~4 segundos.
-2. Sin embargo, al volver a consultar `0x27/0x02`, el reloj mantiene las esferas originales sin persistir la nueva.
-3. Causas probables observadas: validación interna de firma/integridad del firmware `5.0.0.37` y/o incompatibilidad de versión declarada en el `.hwt` de prueba (`2.7.1` frente a `2.1,2.2,2.3` reportado por `0x27/0x01`). Cambiar entre esferas ya instaladas (`0x27/0x03`) sí funciona de forma directa.
+1. El reloj **no espera el archivo `.hwt` (ZIP) completo**, sino el payload interno **`com.huawei.watchface`** (o `watchface.bin` si viene re-empaquetado dentro) enviado con identificador `<9_digitos>_1.0.0` (replicando `HuaweiFwHelper` de Gadgetbridge).
+2. Con esa extracción, la subida de `Stack_Mint_Fit.hwt` completó `0x28` + `WatchfaceConfirm (0x27/0x05, report_type=2)` y **quedó instalada y activada en el reloj** (`14` esferas totales, `Stack Mint` `350684598` `v1.0.0` activa).
+3. Cambiar entre esferas instaladas y borrar esferas de usuario (`0x27/0x03`) también funciona directamente desde la app.
 
 ---
 

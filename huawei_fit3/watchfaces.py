@@ -130,6 +130,33 @@ def inspect_hwt(hwt_path: Path) -> dict[str, Any]:
     return info
 
 
+def extract_watchface_payload(hwt_path: Path) -> tuple[bytes, dict[str, Any]]:
+    """
+    Replica HuaweiFwHelper.parseAsWatchFace() de Gadgetbridge:
+    extrae el binario `com.huawei.watchface` (o `watchface.bin` si viene zipeado)
+    desde el archivo .hwt, porque el reloj espera ese payload y no el .hwt ZIP completo.
+    """
+    import io
+
+    meta = inspect_hwt(hwt_path)
+    with zipfile.ZipFile(hwt_path, "r") as zf:
+        names = set(zf.namelist())
+        entry_name = "com.honor.watchface" if "com.honor.watchface" in names else "com.huawei.watchface"
+        if entry_name not in names:
+            raise ValueError(f"{hwt_path.name} no contiene '{entry_name}' (entradas: {sorted(names)})")
+        inner = zf.read(entry_name)
+
+    # Algunos .hwt empaquetan watchface.bin dentro de com.huawei.watchface como sub-ZIP
+    try:
+        with zipfile.ZipFile(io.BytesIO(inner), "r") as inner_zf:
+            if "watchface.bin" in inner_zf.namelist():
+                inner = inner_zf.read("watchface.bin")
+    except zipfile.BadZipFile:
+        pass
+
+    return inner, meta
+
+
 async def upload_hwt(
     session: WatchFit3Session,
     hwt_path: Path,
@@ -138,19 +165,18 @@ async def upload_hwt(
     """
     Ejecuta la máquina de estados de subida de Watchface (.hwt) vía servicios 0x28 + 0x27.
     """
-    data = hwt_path.read_bytes()
+    data, meta = extract_watchface_payload(hwt_path)
     sha256 = hashlib.sha256(data).digest()
-    meta = inspect_hwt(hwt_path)
 
-    wf_id = f"{random.randint(100_000_000, 999_999_999)}"
-    wf_ver = meta.get("version") or "2.7.1"
+    wf_id = f"{random.randint(100_000_000, 999_999_999):09d}"
+    wf_ver = "1.0.0"
     full_name = f"{wf_id}_{wf_ver}"
 
     def notify(pct: int, msg: str) -> None:
         if progress_cb:
             progress_cb(pct, msg)
 
-    notify(0, f"Iniciando envío de {hwt_path.name} ({len(data)} bytes) como {full_name}...")
+    notify(0, f"Iniciando envío de {meta.get('title') or hwt_path.name} ({len(data)} bytes payload) como {full_name}...")
 
     # 1. FileInfoSend (0x28, 0x02)
     info_cmd = Command(

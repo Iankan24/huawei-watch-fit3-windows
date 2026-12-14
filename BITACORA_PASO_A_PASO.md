@@ -84,7 +84,9 @@ Se implementó la máquina de estados completa de HiChain3 en `huawei_fit3/auth.
    - `WatchfaceParams (0x27/0x01)` reveló resolución **`408 × 480`** y versiones **`2.1,2.2,2.3`**.
    - `DeviceWatchInfo (0x27/0x02)` + `WatchfaceNameInfo (0x27/0x06)` listaron las **13 esferas instaladas** con sus nombres reales y flags.
    - Se consiguieron archivos `.hwt` específicos de Watch Fit 3 (`408 × 480` / `HWHD13`) desde `lclpsoz/huawei-hwt-from-scratch` (`Stack_Mint_Fit.hwt` y `Stack_Mint_AOD_Fit.hwt`).
-   - Se implementó la máquina de estados completa de subida (`0x28/0x02..0x08` + `0x27/0x05`). En la prueba real, la transferencia de `105.214` bytes completó en ~4s y recibió `WatchfaceConfirm (report_type=2)`, pero al re-consultar `list_watchfaces()` el reloj siguió mostrando las 13 esferas originales (`HarmonyOS 5.0.0.37` no persistió el `.hwt` no firmado / `v2.7.1`).
+   - Se implementó la máquina de estados completa de subida (`0x28/0x02..0x08` + `0x27/0x05`). En el primer intento (enviando el `.hwt` ZIP entero y versión `2.7.1`) el reloj no lo persistía y posteriormente devolvía error `100004` en `FileInfoSend (0x28/0x02)`.
+   - Revisando `HuaweiFwHelper.java` y `HuaweiWatchfaceManager.java` en Gadgetbridge se encontró la causa exacta: el reloj espera **el binario interno `com.huawei.watchface`** (o `watchface.bin` si viene en sub-ZIP) extraído del `.hwt` y con nombre `<9_digitos>_1.0.0`.
+   - Tras aplicar `extract_watchface_payload()` + `_1.0.0` en `huawei_fit3/watchfaces.py`, la subida de `Stack_Mint_Fit.hwt` **instaló y activó `Stack Mint` (`350684598`, `v1.0.0`) directamente en el Watch Fit 3** (pasando de 13 a 14 esferas en `0x27/0x02`).
 
 ---
 
