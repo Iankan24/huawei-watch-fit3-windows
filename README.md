@@ -12,7 +12,7 @@ Aplicación de escritorio nativa para Windows (y dashboard web opcional) para co
 - Descubrimiento BLE e inspección GATT (`ble_scan.py`).
 - Implementación en Python puro del framing **Huawei LPv2** (`0x5A`, fragmentación TX/RX, VarInt, TLV, CRC16-HQX) y criptografía **HiChain3** (`LinkParams` $\rightarrow$ `DeviceStatus` $\rightarrow$ `SecurityNegotiation` $\rightarrow$ `PinCode` $\rightarrow$ `HiChain` `op=1/2`) con sesión cifrada **AES-256-GCM**.
 - Secuencia completa de inicialización post-emparejamiento para salir de la pantalla QR (`SupportedServices`, `SetTime`, `SetTimeZoneId`, `SendExtendedAccount`, `SetLanguageSetting`, `AcceptAgreement`, `ReverseCapabilities`, `SetUpDeviceStatus`, `ConnectStatus` y respuesta automática a `PhoneInfo` `0x01/0x10`).
-- **Reconexión silenciosa en Windows:** resuelve el dispositivo emparejado directamente vía WinRT (`BluetoothLEDevice.from_bluetooth_address_async`) cuando el reloj deja de anunciar BLE abierto, evitando `BleakDeviceNotFoundError`.
+- **Reconexión silenciosa en Windows:** resuelve el dispositivo emparejado directamente vía WinRT (`BluetoothLEDevice.from_bluetooth_address_async`) y refresca la caché GATT (`BluetoothCacheMode.UNCACHED`) para evitar tanto `BleakDeviceNotFoundError` como el error intermitente `Characteristic 0000fe02 not found`.
 
 ### 2. Biométricos y Sensores (`huawei_fit3/biometrics.py` + `db.py`)
 - Consulta de información del dispositivo (`0x01/0x07`) y nivel de batería (`0x01/0x08` / `0x2A19`).
@@ -27,12 +27,13 @@ Aplicación de escritorio nativa para Windows (y dashboard web opcional) para co
 - Consulta de parámetros de pantalla del reloj (`0x27/0x01`): `408 × 480`, versiones `2.1,2.2,2.3`.
 - Listado de esferas instaladas en el reloj con sus nombres reales (`0x27/0x02` + `0x27/0x06`), estado activo y flags (`Fábrica`, `Editable`, `Foto`).
 - Activación y eliminación de esferas instaladas (`0x27/0x03`).
-- Inspector de `.hwt` locales (lectura de ZIP, `description.xml` / `watch_face_info.xml` y preview `cover.jpg` / `icon_small.jpg`).
+- Inspector y **codec binario `.hwt` (`huawei_fit3/hwt_codec.py`)**: lectura y escritura de sprites BGRA8888 comprimidos en RLE (`0x88882345` + `0x23456789`) y decodificación de la sección Protobuf de `com.huawei.watchface` (para adaptar/reescalar esferas `HWHD06` `280×456` a `HWHD13` `408×480` y traducir sprites de idioma o formato de fecha).
+- Aviso de confirmación automático en la app si un `.hwt` declara una pantalla distinta a `HWHD13` (`408×480`), y throttling de broadcasts durante la subida para mantener fluida la UI.
 - Cliente completo de transferencia de archivos (`0x28`: `FileInfoSend`, `FileHashSend`, `FileUploadConsultAck`, `FileNextChunkParams/Send`, `FileUploadResult`) y confirmación `0x27/0x05`.
 - Incluye dos archivos `.hwt` de muestra en `watchfaces/` (`Stack_Mint_Fit.hwt` y `Stack_Mint_AOD_Fit.hwt`, `408 × 480` / `HWHD13`) provenientes de [lclpsoz/huawei-hwt-from-scratch](https://github.com/lclpsoz/huawei-hwt-from-scratch).
 
 ### 4. Interfaces incluidas
-- **App de escritorio nativa Windows:** `desktop_app.py` (CustomTkinter + Pillow) y lanzador `Launch_Watch_Fit_3.bat`.
+- **App de escritorio nativa Windows:** `desktop_app.py` (CustomTkinter + Pillow, con ícono propio en `assets/watch_fit3.ico` y `AppUserModelID` dedicado) y lanzador `Launch_Watch_Fit_3.bat`.
 - **Dashboard web local (opcional):** `run_app.py` (FastAPI + WebSocket en `http://127.0.0.1:8765`).
 
 ---
@@ -51,6 +52,9 @@ En pruebas reales contra **HarmonyOS `5.0.0.37(C00M07)`**:
 ```text
 huawei-watch-fit3-win/
 ├── desktop_app.py            # App nativa de escritorio (CustomTkinter + Pillow)
+├── assets/
+│   ├── watch_fit3.ico        # Ícono nativo multi-resolución para Windows / barra de tareas
+│   └── watch_fit3.png
 ├── Launch_Watch_Fit_3.bat    # Lanzador directo en Windows (pythonw)
 ├── run_app.py                # Servidor FastAPI + dashboard web local
 ├── ble_scan.py               # Escáner BLE e inspector GATT (genera gatt_dump.json)
@@ -61,9 +65,10 @@ huawei-watch-fit3-win/
 ├── watchfaces/               # .hwt locales de prueba (408x480 / HWHD13)
 ├── huawei_fit3/
 │   ├── protocol.py           # Framing LPv2, TLV, CRC16, AES-CBC / AES-GCM, HKDF
-│   ├── auth.py               # Sesión HiChain3 + resolución WinRT de BLEDevice emparejado
+│   ├── auth.py               # Sesión HiChain3 + resolución WinRT + caché GATT uncached
 │   ├── biometrics.py         # Lectura y activación de sensores biométricos
 │   ├── watchfaces.py         # Gestión 0x27 e inspector/uploader 0x28 de .hwt
+│   ├── hwt_codec.py          # Codec/extractor Protobuf + sprites RLE `com.huawei.watchface`
 │   ├── db.py                 # Esquema y consultas SQLite
 │   ├── manager.py            # Orquestador async (conexión, sync, upload, logs)
 │   ├── app.py                # API REST + WebSocket FastAPI

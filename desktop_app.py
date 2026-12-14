@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import ctypes
 import io
 import threading
 from datetime import datetime
@@ -15,11 +16,20 @@ from tkinter import filedialog, messagebox
 from typing import Any, Callable, Coroutine
 
 import customtkinter as ctk
-from PIL import Image
+from PIL import Image, ImageTk
 
 from huawei_fit3.manager import WatchManager
 
 BASE_DIR = Path(__file__).resolve().parent
+ICON_ICO_PATH = BASE_DIR / "assets" / "watch_fit3.ico"
+ICON_PNG_PATH = BASE_DIR / "assets" / "watch_fit3.png"
+
+
+def _set_windows_app_id() -> None:
+    try:
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("iankan.huawei.watchfit3.companion")
+    except Exception:
+        pass
 
 
 class AsyncBridge:
@@ -63,6 +73,10 @@ class WatchFit3DesktopApp(ctk.CTk):
         self.title("Huawei Watch Fit 3 — Windows Companion")
         self.geometry("1180x760")
         self.minsize(980, 660)
+        self._icon_photo: ImageTk.PhotoImage | None = None
+        self._apply_icon()
+        # CustomTkinter reaplica su ícono interno ~200ms después en Windows
+        self.after(250, self._apply_icon)
 
         self.bridge = AsyncBridge()
         self.manager = WatchManager(BASE_DIR)
@@ -76,6 +90,17 @@ class WatchFit3DesktopApp(ctk.CTk):
         self._build_ui()
         self._refresh_from_state(self.manager.get_state())
         self.protocol("WM_DELETE_WINDOW", self._on_close)
+
+    def _apply_icon(self) -> None:
+        try:
+            if ICON_PNG_PATH.exists():
+                self._icon_photo = ImageTk.PhotoImage(Image.open(ICON_PNG_PATH))
+                self.iconphoto(True, self._icon_photo)
+            if ICON_ICO_PATH.exists():
+                self.iconbitmap(default=str(ICON_ICO_PATH))
+                self.wm_iconbitmap(str(ICON_ICO_PATH))
+        except Exception:
+            pass
 
     def _on_manager_update(self, state: dict[str, Any]) -> None:
         self.after(0, lambda: self._refresh_from_state(state))
@@ -421,5 +446,6 @@ class WatchFit3DesktopApp(ctk.CTk):
 
 
 if __name__ == "__main__":
+    _set_windows_app_id()
     app = WatchFit3DesktopApp()
     app.mainloop()

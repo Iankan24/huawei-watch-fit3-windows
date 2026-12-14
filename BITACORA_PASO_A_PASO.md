@@ -94,3 +94,44 @@ Se implementó la máquina de estados completa de HiChain3 en `huawei_fit3/auth.
 
 1. Se construyó el backend en FastAPI + WebSocket (`huawei_fit3/app.py`, `manager.py`, `static/index.html`, `run_app.py`) verificado con `TestClient` (`GET /` 200, `GET /api/state` 200).
 2. Finalmente se creó la **aplicación de escritorio nativa para Windows** en `desktop_app.py` usando **CustomTkinter + Pillow** (reutilizando `WatchManager` en un hilo `asyncio` dedicado) junto al lanzador `Launch_Watch_Fit_3.bat`, comprobando su arranque real en Windows (`Huawei Watch Fit 3 — Windows Companion`).
+
+---
+
+## Paso 9 — Solución al freeze de la UI durante la subida `.hwt` y compatibilidad `HWHD06` vs `HWHD13`
+
+1. Al probar la subida de una esfera de terceros (`FitTurkeyTC0301_fit_2.2.1.hwt`, payload de `430.520` bytes), la aplicación de escritorio se congeló.
+2. **Causa:** `manager.py` emitía un broadcast de estado en cada chunk subido (~234 notificaciones en segundos) y `_refresh_from_state()` en `desktop_app.py` destruía y regeneraba todos los `CTkImage` y widgets de listas en cada broadcast, saturando el hilo principal de Tkinter.
+3. **Solución:**
+   - En `huawei_fit3/manager.py` se limitaron los broadcasts de progreso (`>= 0.3s` o cambio de estado/finalización).
+   - En `desktop_app.py` se agregaron cachés por firma (`_last_local_sig`, `_last_dev_sig`, `_last_samples_sig`, `_last_logs_sig`) para reconstruir solo las secciones que cambian, más un diálogo de confirmación previo si `<screen>` del `.hwt` no es `HWHD13` (`408 × 480`).
+
+---
+
+## Paso 10 — Fix de caché GATT en WinRT (`Characteristic 0000fe02 not found`)
+
+1. Al reconectar rápidamente desde distintos procesos en Windows, `BleakClient` devolvía intermitentemente solo 3 servicios estándar (`0x1800`, `0x1801`, `0x180f`) omitiendo `0000fe86` / `0000fe02`, provocando `BleakCharacteristicNotFoundError`.
+2. **Solución en `huawei_fit3/auth.py`:** dentro de `resolve_ble_target()`, antes de devolver el `BLEDevice`, se consulta explícitamente `await le.get_gatt_services_async(BluetoothCacheMode.UNCACHED)` y se cierra la referencia WinRT, obligando a Windows a refrescar la tabla GATT completa de 8 servicios.
+
+---
+
+## Paso 11 — Ingeniería inversa de `com.huawei.watchface` y adaptación nativa `HWHD13` en español
+
+1. Aunque `FitTurkeyTC0301_fit_2.2.1.hwt` (`<screen>HWHD06</screen>`, diseñado para `280 × 456`) se instaló por `0x28/0x27`, en la pantalla del Watch Fit 3 (`408 × 480`) se mostraba comprimido/estrecho y en inglés (`SUN..SAT`, formato de fecha `Sep 5`).
+2. **Hallazgo del formato binario (`huawei_fit3/hwt_codec.py`):**
+   - **Cabecera (16 bytes `<HHIII`):** `(version=2, pb_size, img_table_size, img_blob_size, tail=0)`.
+   - **Sección 1 (`pb_size`):** árbol **Protobuf** con grupos:
+     - `Grupo 0` (`1:0`): fondo e íconos estáticos (`4` = sprite fondo, `5` = ítems `(x, y)`).
+     - `Grupo 1` (`1:1`): reloj digital grande (decenas/unidades hora `59/60`, minutos `61/62`, dos puntos `64`).
+     - `Grupo 2` (`1:2`): fecha (array de meses `data_type=51` con 12 sprites `'050'..'061'`, día del mes `data_type=17` en caja de texto).
+     - `Grupo 3` (`1:3`): barra semanal (`data_type=52` con índice `1=Lunes..7=Domingo`), batería (`54` + `%` `9`), clima (`53` + temp `4`), pasos (`0`), kcal (`1`), pulso (`2`) y distancia (`146`).
+   - **Sección 2 (`img_table_size`):** pares `<II` `(offset, size)` para sprites `'001'..'NNN'` (`'001'` = miniatura embebida `240×282`).
+   - **Sección 3 (`img_blob_size`):** cada sprite empieza con cabecera `<IHH` (`magic=0x88882345`, `width`, `height`) seguida de píxeles **BGRA8888** comprimidos con RLE mediante el marcador `0x23456789` (`b"\x89\x67\x45\x23" + color_4B + count_u32`).
+3. **Optimización RLE clave:** reescalar sprites con filtros con *ringing* (Lanczos) rompe las corridas RLE en zonas sólidas y dispara el tamaño binario (>620 KB); usando interpolación bilineal + limpieza/posterización controlada de interiores sólidos y bordes alfa, el payload bajó a **`441.904` bytes**, transfiriéndose en ~28 segundos.
+4. Con ese codec se reconstruyó la esfera nativa `408 × 480` (`HWHD13`) con días `LUN..DOM`, fecha española (`Día Mes`), etiquetas `ENTRENO / Pasos / Lpm / Kcal / KM`, instalándose y activándose con éxito en el reloj (`FitTurkey ES`, `ID 219190174`).
+
+---
+
+## Paso 12 — Ícono propio de Windows
+
+- CustomTkinter mostraba por defecto su ícono genérico azul (compartido por cualquier app hecha con `CTk`).
+- Se generó un ícono multi-resolución propio del reloj (`assets/watch_fit3.ico` y `.png`), se asignó un `AppUserModelID` dedicado (`iankan.huawei.watchfit3.companion`) y se reaplicó el ícono tras el callback interno de `CTk` a los `250ms` para distinguirlo tanto en la barra de título como en la barra de tareas de Windows.

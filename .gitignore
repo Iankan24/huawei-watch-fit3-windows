@@ -3,6 +3,9 @@ device_creds.json
 watch_fit3.db
 gatt_dump.json
 
+# Watchfaces de terceros locales
+watchfaces/FitTurkey*.hwt
+
 # Repositorios de referencia clonados localmente
 ref/
 
