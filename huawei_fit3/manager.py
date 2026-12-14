@@ -14,6 +14,7 @@ from typing import Any, Callable, Optional
 from bleak import BleakClient
 
 from .auth import DeviceCredentials, WatchFit3Session, resolve_ble_target
+from .protocol import UUID_CHAR_READ
 from .biometrics import (
     enable_biometric_sensors,
     fetch_battery,
@@ -108,13 +109,44 @@ class WatchManager:
         await self._broadcast()
 
         creds = DeviceCredentials.load_or_create(self.creds_path, self.address)
-        target = await resolve_ble_target(self.address)
-        client = BleakClient(target, timeout=20.0)
-        await client.connect()
+        session: Optional[WatchFit3Session] = None
+        client: Optional[BleakClient] = None
+        for attempt in range(2):
+            target = await resolve_ble_target(self.address)
+            candidate = BleakClient(target, timeout=20.0, winrt={"use_cached_services": False})
+            try:
+                await candidate.connect()
+                if candidate.services.get_characteristic(UUID_CHAR_READ) is None:
+                    try:
+                        await candidate.disconnect()
+                    except Exception:
+                        pass
+                    if attempt == 0:
+                        self._log("Servicio FE86 no visible aún en Windows; reintentando conexión BLE...")
+                        await self._broadcast()
+                        await asyncio.sleep(1.5)
+                        continue
+                    raise RuntimeError(f"Characteristic {UUID_CHAR_READ} was not found!")
 
-        session = WatchFit3Session(client, creds, log_fn=self._log)
-        await session.start()
-        await session.authenticate(self.creds_path, force_fresh=False)
+                sess = WatchFit3Session(candidate, creds, log_fn=self._log)
+                await sess.start()
+                await sess.authenticate(self.creds_path, force_fresh=False)
+                client = candidate
+                session = sess
+                break
+            except TimeoutError:
+                try:
+                    await candidate.disconnect()
+                except Exception:
+                    pass
+                if attempt == 0:
+                    self._log("Timeout en conexión/handshake BLE; reintentando...")
+                    await self._broadcast()
+                    await asyncio.sleep(2.0)
+                    continue
+                raise
+
+        assert client is not None and session is not None
 
         self._client = client
         self._session = session

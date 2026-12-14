@@ -318,9 +318,17 @@ class WatchFit3DesktopApp(ctk.CTk):
         bat = dev.get("battery") if dev else None
         self.metric_labels["battery"].configure(text=f"{bat if bat is not None else '--'} %")
 
-        # Muestras por minuto (solo redibujar si cambiaron)
+        # Muestras por minuto (solo redibujar si cambiaron métricas o último timestamp)
         samples = state.get("samples", [])
-        samples_sig = (len(samples), samples[-1]["ts"] if samples else None)
+        last_s = samples[-1] if samples else {}
+        samples_sig = (
+            len(samples),
+            last_s.get("ts"),
+            last_s.get("heart_rate"),
+            last_s.get("spo2"),
+            latest.get("heart_rate"),
+            latest.get("spo2"),
+        )
         if samples_sig != self._last_samples_sig:
             self._last_samples_sig = samples_sig
             self.samples_box.delete("1.0", "end")
